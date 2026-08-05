@@ -153,6 +153,19 @@ namespace infini
         // HINT: 获取分配好的内存指针后，可以调用 tensor 的 setDataBlob 函数给 tensor 绑定内存
         // =================================== 作业 ===================================
 
+        std::unordered_map<TensorObj *, size_t> addrs;
+        for (auto tensor : tensors)
+        {
+            addrs[tensor.get()] = allocator.alloc(tensor->size());
+        }
+        auto basePtr = allocator.getPtr();
+        for (auto tensor : tensors)
+        {
+            auto addr = addrs[tensor.get()];
+            auto tensorPtr = static_cast<uint8_t *>(basePtr) + addr;
+            tensor->setDataBlob(make_ref<BlobObj>(runtime, tensorPtr));
+        }
+        
         allocator.info();
     }
 
