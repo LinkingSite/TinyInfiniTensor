@@ -1,4 +1,6 @@
 #include "core/graph.h"
+#include "operators/transpose.h"
+#include "operators/matmul.h"
 #include <algorithm>
 #include <numeric>
 #include <queue>
@@ -106,6 +108,151 @@ namespace infini
         // 1. 去除冗余的算子（例如，两个相邻的算子都是 transpose 算子，且做的是相反的操作，可以将其全部删除）
         // 2. 合并算子（例如，矩阵乘算子中含有属性transA、transB，如果其输入存在transpose，且对最后两个维度做交换，就可以将transpose融入到矩阵乘算子的属性中去）
         // =================================== 作业 ===================================
+        /**
+         * op: predcessor, successor, inputs, outputs
+         * tensor: source, target
+         */
+        bool changed = true;
+        while (changed)
+        {
+            changed = false;
+
+            for (auto op : ops)
+            {
+                // TransposeObj(GraphObj *graph, Tensor input, Tensor output,
+                //             vector<int> permute);
+                // OP_CLONE(TransposeObj);
+                // optional<vector<Shape>> inferShape(const TensorVec &inputs) override;
+
+                // std::string toString() const override;
+                // int numInputs() const override { return 1; }
+                // int numOutputs() const override { return 1; }
+                // std::vector<int> getPermute() const { return transposePermute; }
+                if (op->getOpType() == OpType::Transpose)
+                {
+                    auto op2 = as<TransposeObj>(op);
+                    auto o1 = op2->getInputs()[0];
+                    auto o2 = op2->getOutputs()[0];
+                    auto op1_operator = o1->getSource();
+                    if (op1_operator && op1_operator->getOpType() == OpType::Transpose)
+                    {
+                        // check op1 and op2 permute are reverse action
+                        auto op1 = as<TransposeObj>(op1_operator);
+                        auto permute1 = op1->getPermute();
+                        auto permute2 = op2->getPermute();
+                        bool check = permute1.size() == permute2.size();
+                        for (size_t i = 0; check && i < permute1.size(); i++)
+                        {
+                            if (permute1[permute2[i]] != (int)i)
+                            {
+                                check = false;
+                            }
+                        }
+                        if (check) // they are reverse action
+                        {
+                            /**
+                             * op0(maybe)->i1->op1->o1->op2->o2->op3.....
+                             * now we are op2, if op2 is transpose and op1 also is transpose and they are reverse action
+                             * we can remove from op1 to o2, op3 can use i1 directly
+                             */
+
+                            auto i1 = op1->getInputs()[0];
+                            auto o2 = op2->getOutputs()[0];
+                            auto op0 = i1->getSource(); // maybe not exist
+                            i1->removeTarget(op1);
+                            if (op0)
+                            {
+                                op0->removeSuccessors(op1);
+                            }
+                            for (auto op3 : o2->getTargets())
+                            {
+                                op3->replaceInput(o2, i1);
+                                op3->removePredecessors(op2);
+                                i1->addTarget(op3);
+                                if (op0)
+                                {
+                                    op3->addPredecessors(op0);
+                                    op0->addSuccessors(op3);
+                                }
+                            }
+
+                            removeTensor(o1);
+                            removeTensor(o2);
+                            removeOperator(op1);
+                            removeOperator(op2);
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+
+                // int numInputs() const override { return inputs.size(); }
+                // int numOutputs() const override { return 1; }
+
+                // bool getTransA() const { return transA; }
+                // bool getTransB() const { return transB; }
+                // void setTransA(bool transA) { this->transA = transA; }
+                // void setTransB(bool transB) { this->transB = transB; }
+
+                /**
+                 * if we are matmul, and input source is transpose, and transpose only exchange last columes
+                 * we can change matmul and remove transpose operator
+                 * op0->i1->transpose(op1)->o1->matmul(op2)->o2
+                 * op0->i1->matmul(transA or transB should change)->o2
+                 * only remove transpose and o1
+                 */
+                if (op->getOpType() == OpType::MatMul)
+                {
+                    auto op2 = as<MatmulObj>(op);
+                    for (int i = 0; i < op2->numInputs(); i++)
+                    {
+                        auto o1 = op2->getInputs()[i];
+                        auto op1_operator = o1->getSource();
+                        if (op1_operator && op1_operator->getOpType() == OpType::Transpose)
+                        {
+                            auto op1 = as<TransposeObj>(op1_operator);
+                            // check only last columns exchange
+                            auto permute = op1->getPermute();
+                            int permuteSize = permute.size();
+                            bool check = permuteSize >= 2;
+                            check = check && permute[permuteSize - 2] == permuteSize - 1;
+                            check = check && permute[permuteSize - 1] == permuteSize - 2;
+                            for (int i = 0; check && i < permuteSize - 2; i++)
+                            {
+                                check = check && permute[i] == i;
+                            }
+                            if (check)
+                            {
+                                auto i1 = op1->getInputs()[0];
+                                auto op0 = i1->getSource();
+                                op2->replaceInput(o1, i1);
+                                i1->removeTarget(op1);
+                                i1->addTarget(op2);
+                                op2->removePredecessors(op1);
+                                if (op0)
+                                {
+                                    op2->addPredecessors(op0);
+                                    op0->removeSuccessors(op1);
+                                }
+                                if (i == 0)
+                                {
+                                    op2->setTransA(!op2->getTransA());
+                                }
+                                else
+                                {
+                                    op2->setTransB(!op2->getTransB());
+                                }
+
+                                removeOperator(op1);
+                                removeTensor(o1);
+                                changed = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     Tensor GraphObj::getTensor(int fuid) const
@@ -154,9 +301,9 @@ namespace infini
         // =================================== 作业 ===================================
 
         std::unordered_map<TensorObj *, size_t> addrs;
-        for (auto tensor : tensors)
+        for (auto &tensor : tensors)
         {
-            addrs[tensor.get()] = allocator.alloc(tensor->size());
+            addrs[tensor.get()] = allocator.alloc(tensor->getBytes());
         }
         auto basePtr = allocator.getPtr();
         for (auto tensor : tensors)
@@ -165,7 +312,7 @@ namespace infini
             auto tensorPtr = static_cast<uint8_t *>(basePtr) + addr;
             tensor->setDataBlob(make_ref<BlobObj>(runtime, tensorPtr));
         }
-        
+
         allocator.info();
     }
 
