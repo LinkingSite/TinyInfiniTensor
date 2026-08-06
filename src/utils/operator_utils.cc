@@ -9,8 +9,29 @@ Shape infer_broadcast(const Shape &A, const Shape &B) {
     // TODO：对 A 和 B 进行双向广播，返回广播后的形状。
     // REF: https://github.com/onnx/onnx/blob/main/docs/Broadcasting.md
     // =================================== 作业 ===================================
-    
-    return {};
+    /**
+     * tensorA {a1, a2, a3, a4}
+     * tensorB         {b1, b2}
+     * if a4 == b2 || a4 == 1 || b2 == 1 ==> r1 = max(a4, b2)
+     * if a3 == b1 || a3 == 1 || b1 == 1 ==> r2 = max(a3, b1)
+     * so res is {a1, a2, r1, r2}
+     */
+    size_t rankA = A.size();
+    size_t rankB = B.size();
+    size_t rank = std::max(rankA, rankB);
+    Shape ans(rank);
+
+    for (size_t i = 0; i < rank; i ++)
+    {
+        int ra = i < rankA ? A[rankA - 1 - i] : 1;
+        int rb = i < rankB ? B[rankB - 1 - i] : 1;
+        
+        IT_ASSERT(ra == rb || ra == 1 || rb == 1, "the two rank should be equal or 1.");
+
+        ans[rank - 1 - i] = std::max(ra, rb);
+    }
+
+    return ans;
 }
 
 int get_real_axis(const int &axis, const int &rank) {
