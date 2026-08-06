@@ -38,7 +38,7 @@ namespace infini
             output_dim[i] = input_dim[transposePermute[i]];
         }
         
-        return std::vector({output_dim});
+        return std::optional(std::vector<Shape>({output_dim}));
     }
 
     std::string TransposeObj::toString() const
